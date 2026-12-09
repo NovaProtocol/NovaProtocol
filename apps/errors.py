@@ -66,8 +66,13 @@ def install_error_handlers(app: FastAPI, templates: Jinja2Templates) -> None:
         title = _TITLES.get(code, "Error")
         msg = str(exc.detail) if code != 404 else "The page you're looking for doesn't exist."
         level = "error" if code >= 500 else "warning"
-        _log(level, "http_exception" if code >= 500 else "http_error", request,
-             status_code=code, error_code=title)
+        _log(
+            level,
+            "http_exception" if code >= 500 else "http_error",
+            request,
+            status_code=code,
+            error_code=title,
+        )
         accept = request.headers.get("accept", "")
         if "application/json" in accept and "text/html" not in accept:
             return JSONResponse(
