@@ -1,37 +1,39 @@
 from __future__ import annotations
 
+import importlib.util
 import logging
 import uuid
+from typing import cast
 
-from fastapi import Request
+from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.templating import Jinja2Templates
+from starlette.types import ExceptionHandler
 
-try:
-    import structlog  # type: ignore
-
-    _HAS_STRUCTLOG = True
-except ImportError:
-    _HAS_STRUCTLOG = False
+_HAS_STRUCTLOG = importlib.util.find_spec("structlog") is not None
 
 
 def _request_id(request: Request) -> str:
-    return getattr(request.state, "request_id", None) or request.headers.get("X-Request-ID") or uuid.uuid4().hex
+    return (
+        getattr(request.state, "request_id", None)
+        or request.headers.get("X-Request-ID")
+        or uuid.uuid4().hex
+    )
 
 
-def _log(level: str, event: str, request: Request, **kw):
+def _log(level: str, event: str, request: Request, **kw) -> str:
     rid = _request_id(request)
     extra = {"request_id": rid, "path": request.url.path, "method": request.method, **kw}
     if _HAS_STRUCTLOG:
-        try:
-            logger = structlog.get_logger("novaprotocol")
-            getattr(logger, level)(event, **extra)
-            return rid
-        except Exception:
-            pass
-    logging.getLogger("novaprotocol").log(getattr(logging, level.upper(), logging.INFO), "%s %s", event, extra)
+        import structlog
+
+        getattr(structlog.get_logger("novaprotocol"), level)(event, **extra)
+        return rid
+    logging.getLogger("novaprotocol").log(
+        getattr(logging, level.upper(), logging.INFO), "%s %s", event, extra
+    )
     return rid
 
 
@@ -57,35 +59,60 @@ _TITLES = {
 }
 
 
-def install_error_handlers(app, templates: Jinja2Templates):
+def install_error_handlers(app: FastAPI, templates: Jinja2Templates) -> None:
     async def _http(request: Request, exc: StarletteHTTPException):
         rid = _request_id(request)
         code = exc.status_code if exc.status_code in _TITLES else 500
         title = _TITLES.get(code, "Error")
-        msg = str(exc.detail) if code != 404 else "The page you\'re looking for doesn\'t exist."
-        if code >= 500:
-            _log("error", "http_exception", request, status_code=code, error_code=title)
-        else:
-            _log("warning", "http_error", request, status_code=code, error_code=title)
+        msg = str(exc.detail) if code != 404 else "The page you're looking for doesn't exist."
+        level = "error" if code >= 500 else "warning"
+        _log(level, "http_exception" if code >= 500 else "http_error", request,
+             status_code=code, error_code=title)
         accept = request.headers.get("accept", "")
         if "application/json" in accept and "text/html" not in accept:
-            return JSONResponse(_envelope(title.replace(" ", "_").upper(), msg, rid), status_code=code, headers={"X-Request-ID": rid})
-        return templates.TemplateResponse(request, "error.html", {"code": code, "title": title, "message": msg}, status_code=code, headers={"X-Request-ID": rid})
+            return JSONResponse(
+                _envelope(title.replace(" ", "_").upper(), msg, rid),
+                status_code=code,
+                headers={"X-Request-ID": rid},
+            )
+        return templates.TemplateResponse(
+            request,
+            "error.html",
+            {"code": code, "title": title, "message": msg},
+            status_code=code,
+            headers={"X-Request-ID": rid},
+        )
 
     async def _val(request: Request, exc: RequestValidationError):
         rid = _request_id(request)
         _log("warning", "validation_error", request, status_code=400, error_code="VALIDATION_ERROR")
-        details = [{"loc": e.get("loc"), "msg": e.get("msg"), "type": e.get("type")} for e in exc.errors()]
-        return JSONResponse(_envelope("VALIDATION_ERROR", "Validation failed", rid, details=details), status_code=400, headers={"X-Request-ID": rid})
+        details = [
+            {"loc": e.get("loc"), "msg": e.get("msg"), "type": e.get("type")} for e in exc.errors()
+        ]
+        return JSONResponse(
+            _envelope("VALIDATION_ERROR", "Validation failed", rid, details=details),
+            status_code=400,
+            headers={"X-Request-ID": rid},
+        )
 
     async def _gen(request: Request, exc: Exception):
         rid = _request_id(request)
         _log("error", "unhandled_exception", request, status_code=500, error_code="INTERNAL_ERROR")
         accept = request.headers.get("accept", "")
         if "application/json" in accept and "text/html" not in accept:
-            return JSONResponse(_envelope("INTERNAL_ERROR", "Internal server error", rid), status_code=500, headers={"X-Request-ID": rid})
-        return templates.TemplateResponse(request, "error.html", {"code": 500, "title": "Internal Server Error", "message": "Something went wrong."}, status_code=500, headers={"X-Request-ID": rid})
+            return JSONResponse(
+                _envelope("INTERNAL_ERROR", "Internal server error", rid),
+                status_code=500,
+                headers={"X-Request-ID": rid},
+            )
+        return templates.TemplateResponse(
+            request,
+            "error.html",
+            {"code": 500, "title": "Internal Server Error", "message": "Something went wrong."},
+            status_code=500,
+            headers={"X-Request-ID": rid},
+        )
 
-    app.add_exception_handler(StarletteHTTPException, _http)
-    app.add_exception_handler(RequestValidationError, _val)
-    app.add_exception_handler(Exception, _gen)
+    app.add_exception_handler(StarletteHTTPException, cast(ExceptionHandler, _http))
+    app.add_exception_handler(RequestValidationError, cast(ExceptionHandler, _val))
+    app.add_exception_handler(Exception, cast(ExceptionHandler, _gen))

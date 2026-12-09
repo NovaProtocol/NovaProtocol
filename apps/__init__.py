@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import importlib.util
 import logging
 import sys
+from contextlib import suppress
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -9,19 +11,14 @@ from fastapi.staticfiles import StaticFiles
 
 from apps.config import get_config
 
-try:
-    import structlog  # type: ignore
-
-    _HAS_STRUCTLOG = True
-except ImportError:
-    _HAS_STRUCTLOG = False
+_HAS_STRUCTLOG = importlib.util.find_spec("structlog") is not None
 
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
 def _configure_logging() -> None:
     if _HAS_STRUCTLOG:
-        try:
+        with suppress(Exception):
             import structlog
 
             structlog.configure(
@@ -36,8 +33,6 @@ def _configure_logging() -> None:
                 logger_factory=structlog.PrintLoggerFactory(file=sys.stdout),
                 cache_logger_on_first_use=True,
             )
-        except Exception:
-            pass
     # The access-log middleware logs through the stdlib root logger, so it needs
     # a handler whichever branch configured structlog. Without this the service
     # serves requests silently and there is no way to see what it was asked for.
@@ -84,10 +79,12 @@ def create_app() -> FastAPI:
     # error handlers need templates, use app's Jinja2Templates from routes if available, else create
     try:
         from pathlib import Path as _P
+
         from fastapi.templating import Jinja2Templates
-        _tpl = Jinja2Templates(directory=str(_P(__file__).resolve().parent.parent / "templates"))
+
         from apps.errors import install_error_handlers
 
+        _tpl = Jinja2Templates(directory=str(_P(__file__).resolve().parent.parent / "templates"))
         install_error_handlers(app, _tpl)
     except Exception:
         pass

@@ -1,17 +1,14 @@
 from __future__ import annotations
 
+import importlib.util
 import uuid
+from contextlib import suppress
 
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import Response
 
-try:
-    import structlog.contextvars as _ctx  # type: ignore
-
-    _HAS_STRUCTLOG = True
-except ImportError:
-    _HAS_STRUCTLOG = False
+_HAS_STRUCTLOG = importlib.util.find_spec("structlog") is not None
 
 
 class RequestIDMiddleware(BaseHTTPMiddleware):
@@ -19,10 +16,10 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
         request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex
         request.state.request_id = request_id
         if _HAS_STRUCTLOG:
-            try:
+            import structlog.contextvars as _ctx
+
+            with suppress(Exception):
                 _ctx.bind_contextvars(request_id=request_id)
-            except Exception:
-                pass
         try:
             response = await call_next(request)
             response.headers["X-Request-ID"] = request_id
@@ -37,7 +34,7 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
             return response
         finally:
             if _HAS_STRUCTLOG:
-                try:
+                import structlog.contextvars as _ctx
+
+                with suppress(Exception):
                     _ctx.unbind_contextvars("request_id")
-                except Exception:
-                    pass
