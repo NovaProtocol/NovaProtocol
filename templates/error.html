@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{ code }} {{ title }}</title>
+<title>{{ code|string }} {{ title|string }}</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
 body{font-family:'JetBrains Mono',monospace;background:#0a0a12;color:#c8c8d8;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:2rem}
@@ -16,9 +16,9 @@ a{display:inline-block;padding:.55rem 1.4rem;border-radius:8px;background:#64ffd
 </head>
 <body>
 <div class="card">
-  <div class="code">{{ code }}</div>
-  <h1>{{ title }}</h1>
-  <p>{{ message }}</p>
+  <div class="code">{{ code|string }}</div>
+  <h1>{{ title|string }}</h1>
+  <p>{{ message|string }}</p>
   <a href="/">Back to Home</a>
 </div>
 <script src="/static/js/error.js"></script>
