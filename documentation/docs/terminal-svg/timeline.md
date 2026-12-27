@@ -1,175 +1,134 @@
-# Timeline Engine (`utilities/terminal_svg/timeline.py`)
+# Timeline Engine
 
-Turns a session script (`list[dict]` entries) into a `Timeline` of per-character events with absolute `begin` times. The renderer then turns those events into SMIL `<animate>` tags.
+`utilities/terminal_svg/timeline.py` turns a session script into a `Timeline` of
+per-character events with absolute `begin` times. The renderer turns those events
+into SMIL `<animate>` elements.
 
-## Data Types
+## Data types
 
 ```python
 @dataclass
 class Char:
- text: str
- style: Style
- begin: float # seconds into the animation when this char appears
+    text: str
+    style: Style
+    begin: float
+
 
 @dataclass
 class Row:
- chars: list[Char]
- begin: float # when this row starts appearing
- kind: str = "output" # "command" | "output"
+    chars: list[Char]
+    begin: float
+    kind: str = "output"
+
 
 @dataclass
 class Timeline:
- rows: list[Row] = field(default_factory=list)
- total: float = 0.0 # full duration + 1s settle
+    rows: list[Row] = field(default_factory=list)
+    total: float = 0.0
 ```
 
-- `Char.begin` is the `opacity` animation `begin` for that `<tspan>` char.
-- `Row.begin` is when the row's first char appears; overflow rows' `begin` also doubles as the scroll `y` jump time.
-- `Timeline.total` is `t + 1.0` at the end, the extra second lets the last line linger before a looping build would restart.
+- `Char.begin` is the opacity animation start time for that character.
+- `Row.begin` is when the row first appears. For rows beyond `max_line`, it also
+  triggers the scroll jump.
+- `Timeline.total` is the final time plus a one-second settle period.
 
 ## `build_timeline()`
 
 ```python
 def build_timeline(
- entries: list[dict],
- command_prefix: str,
- delay_per_char_input: float,
- delay_per_char_output: float,
- delay_per_line_input: float,
- delay_per_line_output: float,
- delay_after_entry: float,
+    entries: list[dict],
+    command_prefix: str,
+    delay_per_char_input: float,
+    delay_per_char_output: float,
+    delay_per_line_input: float,
+    delay_per_line_output: float,
+    delay_after_entry: float,
 ) -> Timeline:
 ```
 
-Called by `TerminalSVG.render()` with the view's timing fields plus each entry's `custom_*` overrides.
+`TerminalSVG.render()` passes the view timing fields and each entry's
+`custom_*` overrides.
 
-### Entry Schema
+### Entry schema
 
 ```python
 {
- "input": "ssh nova@ProjectNova.remote", # str, what was typed (typed char-by-char)
- "output": ["nova", "prod-01"], # list[str], lines printed after
- "delay": 0.4, # float, extra wait after entry (alt name)
- "custom_prefix": "PS C:\\Users\\khyles> ", # override view.command_prefix for this entry
- "custom_start_delay": 1.0, # override delay_per_line_input for this entry
- "custom_end_delay": 1.5, # override delay_after_entry for this entry
+    "input": "ssh nova@ProjectNova.remote",
+    "output": ["nova", "prod-01"],
+    "delay": 0.4,
+    "custom_prefix": "PS C:\\Users\\khyles> ",
+    "custom_start_delay": 1.0,
+    "custom_end_delay": 1.5,
 }
 ```
 
-- `input` may be `""`, then only the prompt shows (used for the final empty `PS ...>` prompt).
-- `output` lines are typed with `delay_per_char_output` (or `0.001` if that is `0`, a tiny step so each char still gets a distinct `begin` for `tspan` splitting).
-- ANSI colors in `input` are parsed but **forced white** (`Style(fg=FG)`), see [ANSI Parsing](ansi.md).
-- `custom_prefix` without a trailing space is allowed; `build_timeline()` parses the whole string.
+| Key | Type | Meaning |
+|-----|------|---------|
+| `input` | `str` | Command typed character by character. May be empty for a bare prompt |
+| `output` | `list[str]` | Lines printed after the command |
+| `delay` | `float` | Extra wait after the entry |
+| `custom_prefix` | `str` | Prompt override for this entry |
+| `custom_start_delay` | `float` | Wait before typing the input |
+| `custom_end_delay` | `float` | Wait after the entry |
+
+Output lines are revealed with `delay_per_char_output`, or a 1ms step when that
+value is zero so each character still gets a distinct `begin` time. ANSI colors
+in input are parsed but rendered with `Style(fg=FG)`.
 
 ### Timing
 
-```
-t = 0.0
-for entry in entries:
- prefix = entry.custom_prefix or command_prefix
- start_delay = entry.custom_start_delay or delay_per_line_input
- end_delay = entry.custom_end_delay or delay_after_entry
+For each entry:
 
- # command row
- row_begin = t
- for seg in parse_ansi(prefix):
- t += seg.delay
- for ch in seg.text:
- chars.append(Char(ch, seg.style, t))
- t += 0.001 # prefix appears ~instantly (1ms per char)
+1. Emit the prefix characters with a 1ms step and apply any parsed delay.
+2. Wait `custom_start_delay` or `delay_per_line_input`.
+3. Emit input characters with `delay_per_char_input`.
+4. For each output line, wait `delay_per_line_output`, then emit its characters
+   with `delay_per_char_output` or the 1ms fallback.
+5. Wait `custom_end_delay` plus the legacy `delay` value.
 
- t += start_delay # prompt visible, "thinking" before typing
+`row_begin` is recorded before the row's characters are timed, so scroll jumps
+fire when a row starts to appear. `t` increases monotonically, which lets the
+renderer use `rows[max_line:]` as the scroll schedule.
 
- for seg in parse_ansi(entry.input):
- t += seg.delay
- white = Style(fg=FG)
- for ch in seg.text:
- chars.append(Char(ch, white, t))
- t += delay_per_char_input # typing feel for input
-
- rows.append(Row(chars, row_begin, "command"))
-
- # output rows
- step = delay_per_char_output or 0.001
- for out_line in entry.output:
- t += delay_per_line_output
- orow_begin = t
- for seg in parse_ansi(out_line):
- t += seg.delay
- for ch in seg.text:
- ochars.append(Char(ch, seg.style, t))
- t += step # output types (or bursts if step tiny)
- rows.append(Row(ochars, orow_begin, "output"))
-
- t += end_delay + entry.delay # wait before next entry
-
-total = t + 1.0
-```
-
-Key properties:
-
-- `row_begin` is recorded *before* typing that row's chars, so the row's scroll `y` chain will fire exactly when the row starts appearing.
-- `t` is monotonically increasing, `begin` values are globally sorted, which is why the renderer can derive scroll times as `rows[max_line:].begin`.
-- `0.001` sentinel: prefix per-char step and empty-output step are not perceptible but give each char a unique `begin` for per-`tspan` `<animate>` granularity.
+The entry-level `delay` and `custom_end_delay` both add to the wait. Use one or
+the other unless the combined pause is intended.
 
 ### Scrolling
 
-The renderer does not decide when to scroll, the timeline does, implicitly: any `Row` beyond `max_line` (index `>= max_line`) contributes its `begin` to `scroll_times`. At that second, every row's `y` jumps up by `LINE_H` (20px). See [Rendering](render.md) for how `scroll_times` becomes `<animate attributeName="y">` chains.
+The timeline does not schedule scrolling directly. Any row with index
+`max_line` or greater contributes its `begin` time to the renderer's scroll
+schedule. At each of those times every row shifts up by `LINE_H` (20px). See
+[Rendering](render.md).
 
-Example: `max_line=8`, 12 rows total → rows 8, 9, 10, 11's `begin` are scroll events, 4 shifts, the viewport ends showing the last 8 rows.
+For example, `max_line=8` with 12 rows produces four scroll events from rows 8
+to 11, and the viewport ends on the last eight rows.
 
-## Example Timeline
+## Example
 
 ```python
 from utilities.terminal_svg import TerminalSVG
 
-v = TerminalSVG(max_line=5)
-v.command_prefix = "prompt:$ "
-v.delay_per_char_input = 0.05
-v.delay_per_line_input = 0.5
-v.add_line({"input": "ls", "output": ["file.txt"]})
-
-tl = v.render_timeline() # if exposed, or inspect Timeline.rows directly
-# tl.rows[0] -> kind="command", chars for "prompt:$ l","s", begin=0.0
-# tl.rows[1] -> kind="output", chars for "file.txt", begin~0.5+2*0.05
-# tl.total -> last t + 1.0
+view = TerminalSVG(max_line=5)
+view.command_prefix = "prompt:$ "
+view.delay_per_char_input = 0.05
+view.delay_per_line_input = 0.5
+view.add_line({"input": "ls", "output": ["file.txt"]})
 ```
 
-More realistic (badge-style):
+The diagram of times is:
+
+- Row 0: prompt and `ls`, starting at `0.0`
+- Row 1: `file.txt`, starting after the prompt, 0.5s wait and input typing
+- `total`: last character time plus 1.0s
+
+## Tests
+
+`tests/test_terminal_svg.py` checks timing through the rendered SVG. It reads
+`begin="...s"` values from `<animate>` elements to assert ordering and delays.
 
 ```python
-view = TerminalSVG(max_line=8)
-view.command_prefix = "\x1b[32mnova@ProjectNova:\x1b[34m~\x1b[0m$ "
-view.delay_per_char_input = 0.03
-view.add_line(
- {
- "input": "ssh nova@ProjectNova.remote",
- "output": [],
- "custom_prefix": "PS C:\\Users\\khyles> ",
- "custom_start_delay": 1.0,
- "custom_end_delay": 1.5,
- }
-)
-# → 1 prompt row (PS ...> + ssh ...) with 1s start delay and 1.5s end delay
-# no output rows, but the delays still advance t so the next command waits.
-```
-
-## Testing Timing
-
-`tests/test_terminal_svg.py` asserts ordering, not wall-clock:
-
-```python
-# prefix shows at 0, input waits for custom_start_delay
 prefix_begin = float(re.search(r'<tspan[^>]*>r<animate[^>]*begin="([0-9.]+)s"', svg).group(1))
 input_begin = float(re.search(r'<tspan[^>]*>l<animate[^>]*begin="([0-9.]+)s"', svg).group(1))
 assert prefix_begin == 0.0
 assert input_begin >= 1.0
 ```
-
-Read `svg.tostring()` and pull `begin="…s"` from `<animate>`, that is the observable contract. Don't assert on `Timeline.total` directly unless you freeze all delays.
-
-## Gotchas
-
-- `delay_per_char_output = 0.0` does **not** mean all output chars share one `begin`, the code uses `0.001` as the step, so each char still gets its own `tspan` with a 1ms stagger. Use a larger value for a visible typewriter on output.
-- Empty `input` (`""`) still emits a prompt row, just the prefix, no typing delay. Used for the trailing `PS ...>` sentinel so the SVG ends on a live prompt.
-- `entry["delay"]` and `custom_end_delay` **stack** (`t += end_delay + entry_delay`), use one or the other, or be aware they add. Console badge uses `custom_end_delay` exclusively; `delay` is the legacy `__main__.py` demo path.

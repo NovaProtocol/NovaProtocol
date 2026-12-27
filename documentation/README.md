@@ -1,25 +1,22 @@
 # Documentation
 
-Full project documentation for **NovaProtocol**, built with [MkDocs](https://www.mkdocs.org/) and the Material theme.
+Source for the NovaProtocol documentation site, built with MkDocs Material and
+published to GitHub Pages by `.github/workflows/docs.yml`.
 
-## Contents
-
-| Section | Description |
-|---------|-------------|
-| [Home](./docs/index.md) | Overview and service map |
-| [Getting Started](./docs/getting-started.md) | Prerequisites and local startup |
-| [Architecture](./docs/architecture.md) | Monolith topology, factory, routing, data |
-| [Terminal SVG](./docs/terminal-svg/index.md) | Animated terminal library, ANSI, timeline, rendering |
-| [SVG Badges](./docs/svg-badges/index.md) | name.svg / console.svg / skills.svg generation |
-| [API Reference](./docs/api-reference.md) | HTTP routes and SVG endpoints |
-| [Docker](./docs/docker.md) | Compose, Caddy, and deployment |
-
-## Building Locally
+## Local preview
 
 ```bash
-pip install -r requirements.txt
-mkdocs build
-mkdocs serve    # preview at http://localhost:8000
+python3 -m venv .venv
+.venv/bin/pip install -r documentation/requirements.txt
+.venv/bin/mkdocs build --strict --config-file documentation/mkdocs.yml
+.venv/bin/mkdocs serve --config-file documentation/mkdocs.yml
 ```
 
-Served in production as a FastAPI container (`app.py` on `:8005`) behind Caddy at `/documentation/` (public, no GateKeeper gate).
+`mkdocs serve` prints the local URL. The build writes HTML to
+`documentation/site/`, which is ignored by git.
+
+## Publishing
+
+The workflow runs on pushes to `main`, the `public` event and manual dispatch.
+Both jobs skip when the repository is private. The repository Pages setting
+uses `build_type: workflow`.

@@ -1,6 +1,7 @@
-site_name: NovaProtocol · Documentation
-site_description: Documentation for NovaProtocol, public FastAPI asset server that renders animated terminal SVGs for the GitHub profile
+site_name: NovaProtocol documentation
+site_description: Documentation for NovaProtocol, a FastAPI server that renders animated terminal SVG badges.
 site_author: NovaProtocol
+site_url: https://novaprotocol.github.io/NovaProtocol/
 repo_url: https://github.com/NovaProtocol/NovaProtocol
 repo_name: NovaProtocol/NovaProtocol
 edit_uri: edit/main/documentation/docs/
@@ -12,9 +13,7 @@ theme:
     accent: custom
   icon:
     repo: fontawesome/brands/github
-  font:
-    text: Segoe UI
-    code: Cascadia Code
+  font: false
   features:
     - navigation.tabs
     - navigation.sections
@@ -35,11 +34,7 @@ extra_css:
 markdown_extensions:
   - admonition
   - pymdownx.details
-  - pymdownx.superfences:
-      custom_fences:
-        - name: mermaid
-          class: mermaid
-          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.superfences
   - pymdownx.tabbed:
       alternate_style: true
   - pymdownx.highlight:
@@ -55,9 +50,6 @@ markdown_extensions:
 plugins:
   - search
   - glightbox
-
-extra_javascript:
-  - https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js
 
 nav:
   - Home: index.md

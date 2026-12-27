@@ -1,20 +1,25 @@
 # Project Badges
 
-Alongside the three profile badges, the app serves a short animated terminal badge per project. They
-are embedded in each project's `README.md` and on the project's page in the portfolio.
+The app serves one animated terminal badge per project. Each badge runs
+`./get_project_name.sh` and prints the project name in block art, followed by a
+project URL and a one-line description.
 
 ```markdown
-![GateKeeper](https://github.projectnova.download/public/projects/gatekeeper.svg)
+![GateKeeper](https://<deployment-host>/public/project/gatekeeper.svg)
 ```
+
+Replace `<deployment-host>` with the public host that fronts the deployment.
 
 ## Endpoints
 
 | Method | Path | Notes |
 |--------|------|-------|
-| `GET` | `/public/project/{slug}.svg` | The badge. `image/svg+xml`, `public, max-age=300` plus an `ETag`. `404` for an unknown slug |
-| `GET` | `/projects/{slug}.svg` | Legacy short form, `301` to the canonical path |
+| `GET` | `/public/project/{slug}.svg` | Badge as `image/svg+xml`, `public, max-age=300` and an `ETag`. Unknown slug returns `404` plain text |
+| `GET` | `/projects/{slug}.svg` | Legacy short path, `301` to `/public/project/{slug}.svg` |
+| `GET` | `/public/projects/{slug}.svg` | Legacy plural path, `301` to `/public/project/{slug}.svg` |
 
-`GET /public` lists every canonical asset, including one entry per project badge.
+`GET /public` lists every canonical asset, including one entry per project
+badge.
 
 ## Slugs
 
@@ -27,46 +32,44 @@ are embedded in each project's `README.md` and on the project's page in the port
 | `portfolio` | Portfolio |
 | `novaprotocol` | NovaProtocol |
 
-`apps/project_svg.py` owns the sessions. `SESSIONS` maps a slug to the same
-`list[dict]` shape the other badges use, and `slugs()` returns them in a stable order so the index
-page and the tests agree.
+`apps/project_svg.py` owns the data. `PROJECTS` maps each slug to `art`, `url`
+and `blurb`, and `slugs()` returns the slugs in stable sorted order so the
+public index and tests agree.
 
-## How the Badge Is Built
+## How the badge is built
 
-The session runs `./get_project_name.sh` and prints the project name as block art, followed by a
-one-line description. The art is generated from a real FIGlet font, so nothing is hand-drawn:
+`render_project_badge(slug)` uses the same SSH and password preamble as the
+profile badges, then runs `./get_project_name.sh`. The output has exactly eight
+rows for `max_line=8`: six carved art rows, the URL and the blurb.
 
 ```python
 "gatekeeper": {
-    "art": "GateKeeper",                                  # rendered in the block font
+    "art": "GateKeeper",
+    "url": "https://gatekeeper.example",
     "blurb": "one login for a family of self-hosted web apps",
-    "detail": "signed session cookie, per-path rules, instant revocation",
 },
 ```
 
-- `apps/fonts/ansi_shadow.flf` is the ANSI Shadow FIGlet font, the widely used block style.
-- `apps/figlet.py` parses it. It implements only the subset of the FIGlet format this font uses,
-  so there is no new dependency.
-- `apps/project_svg.py` maps a slug to a name and a sentence, then hands the art to `TerminalSVG`.
+- `apps/fonts/ansi_shadow.flf` is the ANSI Shadow FIGlet font.
+- `apps/figlet.py` parses the subset of the FIGlet format this font uses, so
+  there is no new dependency.
+- The font draws seven rows and the last row is an empty shadow baseline.
+  `render_project_badge()` drops that row before rendering.
+- `apps/project_svg.py` passes the art, URL and blurb to `TerminalSVG`.
 
-The font is 7 rows tall; the last row is the blank shadow baseline that gives the letters their
-depth, which is why every glyph sits on six carved rows and one empty one.
+## Adding a badge
 
-## Adding a Badge
+1. Add the slug to `SLUGS` and add an entry to `PROJECTS` in
+   `apps/project_svg.py`.
+2. Add a row to the slug table above.
+3. Add or update a test if the new slug changes the observable surface.
 
-1. Add the slug to `SLUGS` and an entry to `PROJECTS` in `apps/project_svg.py`.
-2. Add a row to the table above.
-3. Embed it with the canonical URL.
+The route takes the slug as a path parameter, so no route or template change is
+needed. Keep `art` short: names longer than about 14 characters are wide at this
+font size.
 
-No route or template change is needed: the route takes the slug as a path parameter and the index
-page enumerates `slugs()`. A name that is longer than about 14 characters will be very wide at this
-font size, so keep `art` short.
+## Tests
 
-## Adding a Badge
-
-1. Add the slug and its session to `SESSIONS` in `apps/project_svg.py`.
-2. Add a row to the table above.
-3. Embed it with the canonical URL.
-
-No route or template change is needed: the route takes the slug as a path parameter and the index
-page enumerates `slugs()`.
+`tests/test_routes.py` checks that every slug returns an SVG badge, that an
+unknown slug returns `404`, that legacy paths redirect, and that the art keeps
+six carved rows and fits the eight-row terminal.

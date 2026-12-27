@@ -1,167 +1,141 @@
 # Architecture
 
-## Stack at a Glance
+## Stack
 
 | Layer | Choice |
 |-------|--------|
-| Runtime | Python 3.14-slim, `granian` ASGI (prod), `uvicorn` (dev) |
-| Framework | FastAPI with `create_app()` factory (`apps/__init__.py`), `APIRouter` in `apps/routes.py` |
-| SVG Engine | `utilities/terminal_svg/`, standalone lib (ansi → timeline → render → core) + `svgwrite` |
-| Badge Modules | `apps/name_svg.py`, `apps/console_svg.py`, `apps/skills_svg.py`, data + `render_*_svg()` |
-| Content | `data/github_profile.html` (scraped snapshot, not used by `/test`) + live `<object>` gallery in `apps/test_page.py` |
-| Styling | No frontend framework, SVGs are self-contained; `/test` is a minimal HTML shell |
-| Proxy | `caddy:2-alpine` on `:7050`, loopback-only publish via tunnel, **no** `GateKeeper gate` (intentionally public) |
-| Docs | MkDocs Material on `:8005` (`novaprotocol_documentation`), served by FastAPI + granian, **public** at `/documentation/*` |
-| Auth | None, public asset server; image embedders have no cookie jar |
+| Runtime | Python 3.14 slim image, Granian ASGI in production, Uvicorn in development |
+| Framework | FastAPI with `create_app()` in `apps/__init__.py` and an `APIRouter` in `apps/routes.py` |
+| SVG engine | `utilities/terminal_svg/` plus `svgwrite` |
+| Badge modules | `apps/name_svg.py`, `apps/console_svg.py`, `apps/skills_svg.py`, `apps/project_svg.py` |
+| Templates | Jinja2 templates under `templates/` using the vendored flat design kit and shell script |
+| Static assets | `static/js/error.js` and `static/vendor/ui/` |
+| Proxy | Caddy 2 on port 7050, loopback publish only |
+| Documentation | MkDocs Material sources under `documentation/`, deployed to GitHub Pages |
+| Auth | None; the app serves public image embeds |
 
----
+## Repository layout
 
-## Monolith Topology
-
-This is a **single-service monolith** (`apps/` factory), one purpose (serve three SVGs), one deployable. No `shared/` package and no multi-service split.
-
-```
-project/
+```text
+.
+├── .github/workflows/docs.yml   # build and deploy docs to GitHub Pages
 ├── apps/
-│ ├── __init__.py # create_app() factory, access-log middleware, mounts /static
-│ ├── config.py # pydantic-settings `Settings(BaseSettings)` + `get_config()` lru_cache (only `DEPLOYMENT_TYPE`)
-│ ├── routes.py # APIRouter, GET /, /health, /name.svg, /console.svg, /skills.svg, /test
-│ ├── name_svg.py # NOVA ASCII art + render_name_svg()
-│ ├── console_svg.py # Full boot/console session + render_console_svg()
-│ ├── skills_svg.py # Summary/tech-stack/cert/projects panes + render_skills_svg()
-│ └── test_page.py # /test live gallery, embeds the three SVGs via <object>
-├── utilities/
-│ └── terminal_svg/ # Standalone reusable lib, no imports from apps/
-│ ├── __init__.py # Re-exports TerminalSVG, Style, parse_ansi, palette
-│ ├── ansi.py # SGR parsing + palette + Style/Segment
-│ ├── timeline.py # build_timeline(), per-char begin times
-│ ├── render.py # render_svg(), svgwrite + SMIL <animate>
-│ ├── core.py # TerminalSVG facade, entries → timeline → SVG
-│ └── __main__.py # Demo, write + open a temp SVG
-├── data/
-│ └── github_profile.html # Ignored snapshot (gitignored), not served
-├── static/.gitkeep # Mounted at /static (empty, reserved)
-├── templates/ # (none, SVGs are code-generated, /test is inline HTML)
-├── caddy/Caddyfile + Dockerfile
-├── documentation/ # MkDocs site (this site)
-├── wsgi.py # granian target wsgi:app, app = create_app()
-├── run.py # uvicorn dev entrypoint, --mode debug|production
-├── Dockerfile # python:3.14-slim, fonts-dejavu-core, appuser uid 10001, granian on 8000
-└── compose.yaml # app + caddy + documentation
+│   ├── __init__.py              # create_app() factory, logging, static mount, error handlers
+│   ├── config.py                # Settings from environment, DEPLOYMENT_TYPE only
+│   ├── errors.py                # HTML and JSON error responses with request IDs
+│   ├── middleware.py            # request ID middleware
+│   ├── routes.py                # APIRouter for pages, badges and redirects
+│   ├── name_svg.py              # name badge session
+│   ├── console_svg.py           # console badge session
+│   ├── skills_svg.py            # skills badge session
+│   ├── project_svg.py           # per-project badge sessions
+│   ├── figlet.py                # bundled ANSI Shadow FIGlet renderer
+│   ├── fonts/ansi_shadow.flf    # FIGlet font used by project badges
+│   └── test_page.py             # /test SVG gallery
+├── utilities/terminal_svg/      # standalone ANSI to SMIL SVG library
+├── templates/
+│   ├── _shell/base.html         # shared head, navbar and footer
+│   ├── landing.html             # GET /
+│   └── error.html               # HTML error page
+├── static/
+│   ├── js/error.js              # browser error and fetch helper
+│   └── vendor/ui/               # local flat design kit and shell.js
+├── caddy/Caddyfile              # :7050 reverse proxy to novaprotocol_main:8000
+├── documentation/               # MkDocs configuration, sources and requirements
+├── tests/                       # pytest suite
+├── Dockerfile                   # python:3.14-slim, DejaVu fonts, appuser uid 10001
+├── compose.yaml                 # app and caddy services
+├── run.py                       # Uvicorn development entrypoint
+└── wsgi.py                      # Granian target: app = create_app()
 ```
 
-### App factory
+## App factory
 
-```python
-# apps/__init__.py
-from apps.config import get_config
+`apps/__init__.py::create_app()` configures logging, installs
+`RequestIDMiddleware`, adds an access-log middleware, mounts `/static`, includes
+the router from `apps/routes.py`, and installs error handlers from
+`apps/errors.py` when Jinja2 is available.
 
-def create_app() -> FastAPI:
- config = get_config()
- app = FastAPI(title="NovaProtocol Assets", debug=config.DEBUG)
- app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
- from apps.routes import router
+`wsgi.py` exports `app = create_app()` for Granian. Tests create a fresh app per
+test with `TestClient(create_app())`.
 
- app.include_router(router)
- return app
+## Configuration
+
+`apps/config.py` defines one setting, `DEPLOYMENT_TYPE`, with a default of
+`debug`. `Settings.DEBUG` is true when the value is `debug` in any letter case.
+The settings model reads the environment only and ignores extra values. There
+are no secrets in the service.
+
+## Routing
+
+`apps/routes.py` registers all application routes on one `APIRouter`:
+
+- `/` renders `templates/landing.html`.
+- `/status` returns service metadata JSON and `/health` returns `{"status": "ok"}`.
+- `/public/name.svg`, `/public/console.svg` and `/public/skills.svg` render the
+  profile badges.
+- `/public/project/{slug}.svg` renders a project badge and returns `404` plain
+  text for an unknown slug.
+- `/public` lists the public assets in HTML.
+- `/test` renders the live SVG gallery.
+- `/name.svg`, `/console.svg`, `/skills.svg`, `/projects/{slug}.svg` and
+  `/public/projects/{slug}.svg` redirect permanently to the canonical paths.
+
+SVG routes answer through `_svg_response(body, request)`. It attaches
+`Cache-Control: public, max-age=300` and a strong `ETag` derived from the
+rendered bytes. A matching `If-None-Match` returns `304` with no body.
+
+## Terminal SVG pipeline
+
+```text
+COMMANDS in apps/*_svg.py
+  -> TerminalSVG (utilities/terminal_svg/core.py)
+  -> build_timeline() (timeline.py) -> parse_ansi() (ansi.py)
+  -> render_svg() (render.py) -> SVG string
 ```
 
-`wsgi.py` calls it once (`app = create_app()`); tests call `create_app()` per test via `TestClient`. No module-level `app = FastAPI()` inside `apps/`. The factory also installs a tiny access-log middleware that mirrors `shared/logger` style but without SQLite.
+- Entries are dictionaries with `input`, `output` and optional `delay`,
+  `custom_prefix`, `custom_start_delay` and `custom_end_delay`.
+- Strings accept inline ANSI SGR codes and the custom `\x1b[<ms>p` pause.
+- The timeline expands each entry into rows of per-character `Char` values with
+  absolute `begin` times.
+- The renderer emits a fixed `880 x (60 + max_line * 20 + 6)` SVG with a clipped
+  viewport and SMIL `<animate>` tags for typing and scrolling.
 
-### Config
+See [Terminal SVG](terminal-svg/index.md) and [SVG Badges](svg-badges/index.md)
+for details.
 
-```python
-# apps/config.py
-class Settings(BaseSettings):
- DEPLOYMENT_TYPE: str = "debug"
+## Caddy and networking
 
- @property
- def DEBUG(self) -> bool:
- return self.DEPLOYMENT_TYPE.lower() == "debug"
+`caddy/Caddyfile` listens on `:7050` and sets basic response headers. It proxies
+`/health` and every other path to `novaprotocol_main:8000`. The file has no
+documentation route and no GateKeeper gate.
 
-@lru_cache
-def get_config() -> Settings:
- return Settings()
-```
+Compose places `app` and `caddy` on the project `default` network. Caddy also
+joins the external `gatekeeper` network so the edge proxy can reach this stack.
+Caddy publishes `127.0.0.1:7050:7050` on loopback only. The app is not published
+directly.
 
-No secrets, only `DEPLOYMENT_TYPE` (live `NovaProtocol/apps/config.py`). No `load_dotenv`.
+## Frontend shell
 
-### Routing
+`templates/_shell/base.html` loads the flat design kit and `shell.js` from
+`static/vendor/ui/`, so the landing page has no external CDN dependency. The
+shell provides the sticky navbar, light and dark theme toggle, card styles and
+footer. `templates/landing.html` extends the shell and keeps its own page styles
+inline.
 
-One `APIRouter` in `apps/routes.py`, five routes plus `/test`:
+## Documentation publishing
 
-```python
-@router.get("/") # -> {"service": "NovaProtocol Assets", "status": "ok"}
-@router.get("/health") # -> {"status": "ok"}, compose + Caddy probe
-@router.get("/public/name.svg") # -> image/svg+xml, public + ETag
-@router.get("/console.svg")
-@router.get("/skills.svg")
-@router.get("/test") # -> text/html gallery (apps/test_page.py)
-```
+The `documentation/` directory holds MkDocs sources, configuration, assets and
+requirements. `.github/workflows/docs.yml` builds the site with `mkdocs build
+--strict` and deploys it through GitHub Pages using `build_type: workflow`. Both
+workflow jobs skip when the repository is private. No container serves docs.
 
-SVG routes answer through one helper, `_svg_response(body, request)`, which stamps `_SVG_CACHE = {"Cache-Control": "public, max-age=300"}` and a strong `ETag` derived from the bytes. A request whose `If-None-Match` matches gets `304` with no body, so a cache revalidates cheaply and a changed render is picked up on the next check rather than after the full window. The gallery at `/test` returns `HTMLResponse(test_page.render_test_page())`, it builds a self-contained HTML doc embedding the three live SVGs via `<object data="/public/name.svg">` so SMIL animations run.
+## Tests
 
----
+- `tests/test_routes.py` covers health, SVG routes, redirects, ETag
+  revalidation, project badges, the public index and access logging.
+- `tests/test_terminal_svg.py` covers ANSI parsing, timing, scrolling and layout.
+- `tests/test_name_svg.py` and `tests/test_console_svg.py` cover badge output.
 
-## Terminal SVG Pipeline
-
-```
-COMMANDS (apps/*_svg.py) → TerminalSVG (utilities/terminal_svg/core.py)
- │
- ├─ build_timeline() (timeline.py)
- │ parse_ansi() per line (ansi.py) → per-Char begin times
- │
- └─ render_svg() (render.py)
- svgwrite + <animate> (SMIL) → SVG string
-```
-
-- **Entries** are dicts: `{"input": "...", "output": ["..."], "custom_prefix": "...", "custom_start_delay": s, "custom_end_delay": s, "delay": s}`. Badge modules define `COMMANDS: list[dict]` as session scripts.
-- **ANSI** is inline (`\x1b[32m`, `\x1b[90m`, `\x1b[0m`) plus a custom `\x1b[<ms>p` pause escape. See [ANSI Parsing](terminal-svg/ansi.md).
-- **Timeline** expands each entry into `Row`s of `Char`s with absolute `begin` seconds. See [Timeline Engine](terminal-svg/timeline.md).
-- **Render** emits a fixed `880×(60 + max_line*20 + 6)` SVG with a clipped viewport, chrome (title bar), and per-`tspan` `<animate>` for typewriter appearance and scrolling. See [Rendering](terminal-svg/render.md).
-- **Core** (`TerminalSVG`) is the public facade: set `max_line`, `command_prefix`, per-char/line delays, `add_line(entry)`, `render()`. See [Core API](terminal-svg/core.md).
-
-Full deep-dives: [Terminal SVG Overview](terminal-svg/index.md), [SVG Badges](svg-badges/index.md).
-
----
-
-## Caddy & Networking
-
-```mermaid
-graph TB
- TUN["cloudflared tunnel"] --> GK["GateKeeper :7000<br/>wildcard, none-rule (public)"]
- GK --> CADDY
- CADDY["Caddy<br/>:7050<br/>novaprotocol_caddy<br/>caddy:2-alpine"] --> APP["app<br/>novaprotocol_main:8000<br/>granian asgi<br/>python:3.14-slim"]
- CADDY --> DOCS["documentation<br/>novaprotocol_documentation:8005<br/>granian asgi"]
-```
-
-- Caddy listens on `:7050` (`Caddyfile` site address `:7050`), matching `compose.yaml` `127.0.0.1:7050:7050` and the app's `EXPOSE 8000`.
-- `handle /health { reverse_proxy novaprotocol_main:8000 }` bypasses everything (tunnel and compose probes). No `GateKeeper gate`.
-- `handle_path /documentation/* { reverse_proxy novaprotocol_documentation:8005 }`, **public**, prefix-stripped (`handle_path`). Serves the prebuilt MkDocs `site/` via FastAPI on `:8005`.
-- `handle { reverse_proxy novaprotocol_main:8000 }`, everything else public (the three SVGs and `/test`).
-- Proxy targets use `container_name` (`novaprotocol_main`, `novaprotocol_documentation`), never the generic service name `app`, to avoid the shared-network DNS collision where every `app` alias on the shared `gatekeeper` network would resolve together (see `reference/docker/compose.md` → Shared-network DNS gotcha).
-- Compose: app and docs on `default`; caddy on `default` + the external `gatekeeper` network. Caddy publishes `127.0.0.1:7050:7050` loopback-only.
-- Healthchecks: `python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:<port>/health')"` with 30s interval, 5s timeout, 3 retries.
-
-!!! note "Public by rule, not by network"
- The caddy joins the GateKeeper-owned `gatekeeper` network so GateKeeper can route to it; public-ness comes from a `none` rule on the wildcard, not from leaving the network. Adding an `access_code` rule would break the GitHub profile embeds. Documented here and in [Docker & Deployment](docker.md).
-
----
-
-## Testing
-
-- `tests/test_routes.py`, health and SVG routes via `TestClient(create_app())` (health JSON, content-type, cache-control, presence checks for "Khyles", "nova@ProjectNova", "Python").
-- `tests/test_terminal_svg.py`, `parse_ansi` (color, bold/underline, reset, delay escape), `TerminalSVG` rendering (tspan/animate/scroll, prefix, timing).
-- `tests/test_console_svg.py`, `tests/test_name_svg.py`, badge smoke checks.
-
-Run: `pytest -q` or `pre-commit run --all`.
-
----
-
-## Deployment Notes
-
-- **Remote only.** The stack runs on a separate host, so checking containers locally shows development ones rather than production. The owner deploys from this repository; changes land here first and the host recreates the stack from them.
-- `ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1` set early in Dockerfiles.
-- Images run as non-root `appuser` (uid `10001`), `EXPOSE` matches Caddy targets, `CMD` is exec-form granian.
-- Pre-commit gates all commits locally; no `.github/workflows` (billable Actions).
-- `docs/` is scratch and stays out of git via `.git/info/exclude`; the published documentation is `documentation/` (tracked, Material theme, built into its own image).
+Run `pytest -q`.
