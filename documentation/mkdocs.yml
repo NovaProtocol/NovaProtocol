@@ -11,9 +11,10 @@ theme:
   palette:
     primary: custom
     accent: custom
+  font: false
+  favicon: assets/favicon.png
   icon:
     repo: fontawesome/brands/github
-  font: false
   features:
     - navigation.tabs
     - navigation.sections
